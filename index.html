@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>班級圖書借閱系統 - 線上版 (Email/密碼認證)</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Microsoft JhengHei', sans-serif;
+            background-color: #f0f4f8; /* 柔和的藍灰色背景 */
+        }
+        .container-card {
+            background-color: white;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 0 10px -5px rgba(0, 0, 0, 0.04);
+        }
+        .status-available {
+            background-color: #d1fae5; /* 淺綠色 */
+            color: #065f46; /* 深綠色 */
+        }
+        .status-loan {
+            background-color: #fee2e2; /* 淺紅色 */
+            color: #991b1b; /* 深紅色 */
+        }
+        .loading-ring {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Tab styles for active/inactive state */
+        .tab-btn {
+            border-bottom: 2px solid transparent;
+            margin-bottom: -2px; /* Pull into border area */
+        }
+        .tab-btn.active {
+            color: #1d4ed8; /* blue-700 */
+            border-bottom-color: #1d4ed8;
+            background-color: white;
+            box-shadow: 0 -2px 5px rgba(0, 0, 0, 0.05);
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen flex flex-col items-center">
+
+    <!-- 認證介面 (Auth View) -->
+    <div id="auth-view" class="w-full max-w-md mx-auto mt-16 p-8 container-card rounded-xl">
+        <h2 class="text-3xl font-bold text-gray-800 mb-6 text-center">🔐 登入/註冊 (外部資料庫模式)</h2>
+        <p class="text-sm text-center text-red-600 mb-6 bg-red-100 p-3 rounded">
+            注意：您必須在您個人的 Firebase 專案中啟用 Email/密碼登入功能，否則無法註冊/登入。
+        </p>
+
+        <form id="auth-form" class="space-y-4">
+            <div>
+                <label for="auth-email" class="block text-sm font-medium text-gray-700">電子郵件 (Email)</label>
+                <input type="email" id="auth-email" required
+                       class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="user@example.com">
+            </div>
+            
+            <!-- 新增：姓名輸入欄位 (註冊時顯示) -->
+            <div id="auth-name-container" class="hidden">
+                <label for="auth-name" class="block text-sm font-medium text-gray-700">姓名 (Display Name)</label>
+                <input type="text" id="auth-name"
+                       class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="請輸入您的姓名 (註冊用)">
+            </div>
+            
+            <div>
+                <label for="auth-password" class="block text-sm font-medium text-gray-700">密碼 (Password)</label>
+                <input type="password" id="auth-password" required
+                       class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="請輸入密碼">
+            </div>
+            
+            <button type="submit" id="auth-submit-btn"
+                    class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-150 ease-in-out shadow-md hover:shadow-lg">
+                登入
+            </button>
+        </form>
+
+        <div class="mt-4 text-center">
+            <button id="toggle-auth-mode" class="text-sm text-blue-600 hover:text-blue-800 transition">
+                還沒有帳號？點此註冊
+            </button>
+        </div>
+        
+        <p id="auth-message" class="mt-4 text-center text-sm font-semibold text-red-500"></p>
+    </div>
+    
+    <!-- 主要應用程式內容 (Main App Content) -->
+    <div id="app-main-content" class="w-full max-w-6xl mx-auto mt-0 hidden">
+        <h1 class="text-4xl font-bold text-gray-800 mb-6 text-center">📚 班級圖書借閱管理系統 (Email/密碼認證版)</h1>
+        
+        <!-- 登入狀態及 App/User ID 顯示 (含角色資訊) -->
+        <div id="user-info" class="text-sm text-gray-600 mb-4 p-3 bg-white rounded-xl shadow-sm flex justify-between items-center flex-wrap gap-2">
+             <p class="text-gray-900 font-bold">使用者 ID (UID): <span id="display-user-id" class="font-mono text-sm bg-indigo-100 text-indigo-800 px-2 py-1 rounded">載入中...</span></p>
+             <p>應用程式 ID: <span id="display-app-id" class="font-mono text-xs bg-gray-100 px-2 py-1 rounded">載入中...</span></p>
+             <p>使用者角色: <span id="display-user-role" class="font-bold text-base px-2 py-1 rounded-full">載入中...</span></p>
+             <button id="sign-out-btn" class="text-sm bg-red-500 text-white px-3 py-1 rounded-lg hover:bg-red-600 transition">登出</button>
+        </div>
+
+        <!-- Tab Navigation -->
+        <nav class="flex border-b border-gray-300 mb-6">
+            <button id="tab-management-btn" onclick="switchTab('management')" 
+                    class="tab-btn py-3 px-6 text-lg font-bold text-gray-800 rounded-t-lg hover:bg-gray-50 transition duration-150">
+                圖書管理 (匯入/歸還)
+            </button>
+            <button id="tab-borrowing-btn" onclick="switchTab('borrowing')" 
+                    class="tab-btn py-3 px-6 text-lg font-bold text-gray-600 rounded-t-lg hover:bg-gray-50 transition duration-150">
+                圖書借用 (學生操作)
+            </button>
+            <div class="flex-1 border-b border-gray-300"></div>
+        </nav>
+
+        <!-- ============================================== -->
+        <!-- 1. 管理分頁內容 (Management View) -->
+        <!-- ============================================== -->
+        <div id="management-view" class="tab-content hidden">
+            <!-- 批次新增書籍區塊 -->
+            <div class="container-card p-6 rounded-xl mb-8">
+                <h2 class="text-2xl font-semibold text-gray-700 mb-4 border-b pb-2">📂 批次/單本新增圖書 (匯入功能)</h2>
+                <form id="add-book-form" class="grid grid-cols-1 gap-4 items-end">
+                    <textarea id="new-books-data" 
+                              placeholder="每行一本書，使用逗號分隔書名和作者。範例：&#10;小王子, 安東尼·聖艾修伯里&#10;紅樓夢, 曹雪芹" required 
+                              rows="4"
+                              class="p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 col-span-1"></textarea>
+                    <button type="submit" id="add-book-submit-btn"
+                            class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-150 ease-in-out shadow-md hover:shadow-lg">
+                        批次加入圖書清單
+                    </button>
+                </form>
+            </div>
+
+            <!-- 圖書清單區塊 (主要用於管理和歸還) -->
+            <div class="container-card p-6 rounded-xl">
+                <h2 class="text-2xl font-semibold text-gray-700 mb-4 border-b pb-2" id="management-list-title">圖書清單 (0 本) - 管理/歸還</h2>
+                
+                <div id="loading-indicator" class="flex justify-center items-center py-10">
+                    <div class="loading-ring"></div>
+                    <p class="ml-3 text-gray-600">正在載入圖書資料...</p>
+                </div>
+                
+                <div id="book-list" class="space-y-4">
+                    <!-- 書籍清單將會在這裡動態生成 -->
+                </div>
+
+                <p id="no-books-message" class="hidden text-center text-gray-500 pt-8 pb-4">
+                    目前沒有書籍，請新增一本！
+                </p>
+            </div>
+        </div>
+        
+        <!-- ============================================== -->
+        <!-- 2. 借用分頁內容 (Borrowing View) -->
+        <!-- ============================================== -->
+        <div id="borrowing-view" class="tab-content hidden">
+            <!-- 借閱書籍區塊 (使用下拉選單 - 學生介面) -->
+            <div class="container-card p-6 rounded-xl bg-green-50 border-t-4 border-green-500">
+                <h2 class="text-2xl font-semibold text-green-700 mb-4 border-b pb-2">✅ 借閱圖書 (從清單選取)</h2>
+                <form id="borrow-book-form" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                    <!-- Dropdown for Books -->
+                    <select id="borrow-book-select" required 
+                            class="p-3 border border-gray-300 rounded-lg focus:ring-green-500 focus:border-green-500 col-span-1 md:col-span-2">
+                        <option value="" disabled selected>-- 正在載入可借閱書籍 --</option>
+                    </select>
+                    <!-- Input for Borrower Name -->
+                    <input type="text" id="borrower-name-input" placeholder="借閱學生姓名/座號 (必填)" required 
+                           class="p-3 border border-gray-300 rounded-lg focus:ring-green-500 focus:border-green-500">
+                    <!-- Submit Button -->
+                    <button type="submit" id="borrow-form-submit" disabled
+                            class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg transition duration-150 ease-in-out shadow-md hover:shadow-lg disabled:opacity-50">
+                        確認借出
+                    </button>
+                </form>
+            </div>
+
+            <p class="text-center text-gray-500 mt-6 p-4">
+                圖書借用介面只專注於借書。如需歸還或新增書籍，請切換至 **圖書管理** 分頁。
+            </p>
+
+            <!-- NEW SECTION: 我的借閱清單 -->
+            <div class="container-card p-6 rounded-xl mt-8 border-t-4 border-indigo-500">
+                <h2 class="text-2xl font-semibold text-indigo-700 mb-4 border-b pb-2">📖 我的借閱清單</h2>
+                <div id="my-loans-list" class="space-y-4">
+                    <!-- 借閱書籍將會在這裡動態生成 -->
+                    <p class="text-center text-gray-500 py-4">請先登入以查看您的借閱記錄。</p>
+                </div>
+                <p id="no-my-loans-message" class="hidden text-center text-gray-500 pt-4 pb-2">
+                    目前您沒有借閱任何書籍。
+                </p>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 自定義 Modal 訊息框 -->
+    <div id="custom-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm p-6">
+            <h3 id="modal-title" class="text-xl font-bold text-gray-800 mb-4">訊息</h3>
+            <p id="modal-message" class="text-gray-700 mb-6"></p>
+            
+            <input type="text" id="modal-input" placeholder="" 
+                   class="hidden w-full p-3 border border-gray-300 rounded-lg mb-4 focus:ring-blue-500 focus:border-blue-500">
+
+            <div class="flex justify-end space-x-3">
+                <button id="modal-cancel-btn" 
+                        class="hidden px-4 py-2 bg-gray-300 text-gray-800 font-semibold rounded-lg hover:bg-gray-400 transition">
+                    取消
+                </button>
+                <button id="modal-confirm-btn" 
+                        class="px-4 py-2 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition">
+                    確定
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 載入 Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { 
+            getAuth, onAuthStateChanged, signOut,
+            signInWithEmailAndPassword, createUserWithEmailAndPassword
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { 
+            getFirestore, collection, onSnapshot, doc, setDoc, getDoc, query, 
+            serverTimestamp, updateDoc, getDocs 
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // 設定 Firestore 偵錯等級
+        setLogLevel('Debug');
+
+        // =========================================================================
+        // **！！！外部修正步驟：Firebase Security Rules (安全規則) 檢查！！！**
+        // 
+        // 錯誤原因：您收到的 "Missing or insufficient permissions" 錯誤無法在 JavaScript 程式碼中修復。
+        // 這表示您的 **Firestore 規則** 拒絕了已登入使用者對圖書清單或使用者角色進行讀取/寫入的請求。
+        // 
+        // 📍 解決方法：請務必在您的 **Firebase Console -> Firestore -> 規則** 中，發布以下規則，
+        //    允許所有已驗證的使用者讀寫公開資料（此應用程式使用的路徑：/artifacts/{appId}/public/data/{...}）。
+        /*
+        service cloud.firestore {
+          match /databases/{database}/documents {
+            // 允許所有已驗證的使用者讀取和寫入所有公開資料 (包含圖書清單和角色清單)
+            match /artifacts/{appId}/public/data/{collection}/{document} {
+              allow read, write: if request.auth != null;
+            }
+          }
+        }
+        */
+        // 請務必點擊 "發布" (Publish) 使規則生效，否則應用程式將無法存取資料。
+        // =========================================================================
+
+        // --- Firebase/Firestore 初始化與設定 ---
+        // 使用您提供的 Firebase 專案配置 (硬編碼)
+        const firebaseConfig = {
+            apiKey: "AIzaSyDkEpv92xyIYRJRhY9Px0njgY3eywH5CkY",
+            authDomain: "class-library-51c99.firebaseapp.com",
+            projectId: "class-library-51c99",
+            storageBucket: "class-library-51c99.firebasestorage.app",
+            messagingSenderId: "761894437559",
+            appId: "1:761894437559:web:4ad903ea09a0125fc08332",
+            measurementId: "G-YCN9D9RT3N"
+        };
+        // 為了確保 Firestore 路徑正確, 我們使用 projectId 作為內部 appId 
+        const appId = firebaseConfig.projectId; 
+
+        let app;
+        let db;
+        let auth;
+        let currentUserId = null;
+        let currentUserRole = 'loading'; // 預設角色
+        // 角色集合路徑：/artifacts/{appId}/public/data/users
+        const USER_ROLES_COLLECTION = `artifacts/${appId}/public/data/users`; 
+
+        // --- DOM 元素 (略) ---
+        const authView = document.getElementById('auth-view');
+        const appMainContent = document.getElementById('app-main-content');
+        const authForm = document.getElementById('auth-form');
+        const authEmailInput = document.getElementById('auth-email');
+        const authNameContainer = document.getElementById('auth-name-container');
+        const authNameInput = document.getElementById('auth-name');
+        const authPasswordInput = document.getElementById('auth-password');
+        const authSubmitBtn = document.getElementById('auth-submit-btn');
+        const toggleAuthModeBtn = document.getElementById('toggle-auth-mode');
+        const authMessageEl = document.getElementById('auth-message');
+        const signOutBtn = document.getElementById('sign-out-btn');
+        const bookListEl = document.getElementById('book-list');
+        const addBookForm = document.getElementById('add-book-form');
+        const addBookSubmitBtn = document.getElementById('add-book-submit-btn');
+        const newBooksDataEl = document.getElementById('new-books-data');
+        const borrowBookForm = document.getElementById('borrow-book-form');
+        const borrowBookSelect = document.getElementById('borrow-book-select');
+        const borrowerNameInput = document.getElementById('borrower-name-input');
+        const managementView = document.getElementById('management-view');
+        const borrowingView = document.getElementById('borrowing-view');
+        const tabManagementBtn = document.getElementById('tab-management-btn');
+        const tabBorrowingBtn = document.getElementById('tab-borrowing-btn');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const noBooksMessage = document.getElementById('no-books-message');
+        const managementListTitle = document.getElementById('management-list-title');
+        const displayAppId = document.getElementById('display-app-id');
+        const displayUserId = document.getElementById('display-user-id');
+        const displayUserRole = document.getElementById('display-user-role');
+        const modalEl = document.getElementById('custom-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalMessage = document.getElementById('modal-message');
+        const modalInput = document.getElementById('modal-input');
+        const modalConfirmBtn = document.getElementById('modal-confirm-btn');
+        const modalCancelBtn = document.getElementById('modal-cancel-btn');
+        
+        // NEW: 我的借閱清單 DOM 元素
+        const myLoansListEl = document.getElementById('my-loans-list');
+        const noMyLoansMessage = document.getElementById('no-my-loans-message');
+
+
+        function getBooksCollectionRef() {
+            // 圖書集合路徑：/artifacts/{appId}/public/data/class_library
+            return collection(db, `artifacts/${appId}/public/data/class_library`);
+        }
+        
+        /**
+         * 顯示自定義 Modal
+         */
+        function showModal(title, message) {
+            return new Promise((resolve) => {
+                modalTitle.textContent = title;
+                modalMessage.textContent = message;
+                modalEl.classList.remove('hidden');
+                modalEl.classList.add('flex');
+                
+                // 隱藏不必要的輸入框和取消按鈕
+                modalInput.classList.add('hidden');
+                modalCancelBtn.classList.add('hidden');
+
+                const confirmHandler = () => {
+                    modalEl.classList.add('hidden');
+                    modalEl.classList.remove('flex');
+                    modalConfirmBtn.removeEventListener('click', confirmHandler);
+                    resolve(true);
+                };
+
+                modalConfirmBtn.addEventListener('click', confirmHandler);
+            });
+        }
+
+
+        // --- 認證與角色管理 ---
+
+        let isSigningUp = false; // 追蹤目前是登入還是註冊模式
+
+        function updateAuthUI() {
+            if (isSigningUp) {
+                authSubmitBtn.textContent = '註冊新帳號';
+                toggleAuthModeBtn.textContent = '已經有帳號？點此登入';
+                authNameContainer.classList.remove('hidden'); // 註冊時顯示姓名欄位
+                authNameInput.setAttribute('required', 'required'); // 註冊時要求姓名
+            } else {
+                authSubmitBtn.textContent = '登入';
+                toggleAuthModeBtn.textContent = '還沒有帳號？點此註冊';
+                authNameContainer.classList.add('hidden'); // 登入時隱藏姓名欄位
+                authNameInput.removeAttribute('required'); // 登入時不要求姓名
+            }
+            authMessageEl.textContent = '';
+        }
+
+        async function handleAuthSubmit(e) {
+            e.preventDefault();
+            const email = authEmailInput.value;
+            const password = authPasswordInput.value;
+            authMessageEl.textContent = '';
+            authSubmitBtn.disabled = true;
+            
+            // 註冊時檢查姓名是否填寫
+            if (isSigningUp && !authNameInput.value.trim()) {
+                authMessageEl.textContent = '註冊時必須輸入姓名。';
+                authSubmitBtn.disabled = false;
+                return;
+            }
+            
+            console.log(`[AUTH] 嘗試 ${isSigningUp ? '註冊' : '登入'} 帳號: ${email}`);
+
+
+            try {
+                if (isSigningUp) {
+                    await createUserWithEmailAndPassword(auth, email, password);
+                    // 註冊成功後會自動登入，onAuthStateChanged 會處理角色寫入與 UI 更新
+                    authMessageEl.textContent = '註冊成功！正在登入...';
+                } else {
+                    await signInWithEmailAndPassword(auth, email, password);
+                    authMessageEl.textContent = '登入成功！';
+                }
+            } catch (error) {
+                console.error("認證失敗:", error);
+                // 處理常見錯誤訊息
+                let errorMessage;
+                switch (error.code) {
+                    case 'auth/user-not-found':
+                    case 'auth/wrong-password':
+                        errorMessage = '電子郵件或密碼錯誤。';
+                        break;
+                    case 'auth/email-already-in-use':
+                        errorMessage = '此電子郵件已被註冊。';
+                        break;
+                    case 'auth/operation-not-allowed':
+                        errorMessage = '錯誤：您的 Firebase 專案未啟用 Email/密碼登入服務。請前往 Firebase Console (Authentication 區塊) 啟用此功能。';
+                        break;
+                    default:
+                        // 修正：如果遇到權限錯誤 (通常在獲取/設定角色時發生)，明確提醒使用者檢查規則
+                        if (error.code === 'permission-denied') {
+                             errorMessage = '權限錯誤：請檢查您的 **Firebase Security Rules** 是否允許已登入的使用者對 public/data 路徑進行讀寫。詳情請參閱程式碼上方的註解。';
+                        } else {
+                            errorMessage = `認證錯誤：${error.code} - ${error.message}`;
+                        }
+                        break;
+                }
+                authMessageEl.textContent = errorMessage;
+                authSubmitBtn.disabled = false;
+            } finally {
+                 if (auth.currentUser === null) {
+                    authSubmitBtn.disabled = false;
+                 }
+            }
+        }
+        
+        function handleSignOut() {
+            signOut(auth).then(() => {
+                showModal("登出成功", "您已安全登出。");
+                authMessageEl.textContent = ''; // 登出後清空訊息
+            }).catch(error => {
+                console.error("登出失敗:", error);
+                showModal("登出錯誤", "無法完成登出，請檢查連線。");
+            });
+        }
+
+        /**
+         * 從 Firestore 獲取使用者角色
+         */
+        async function getUserRole(uid) {
+            // 路徑: /artifacts/{appId}/public/data/users/{uid}
+            const docRef = doc(db, USER_ROLES_COLLECTION, uid);
+            const docSnap = await getDoc(docRef);
+
+            if (docSnap.exists() && docSnap.data().role) {
+                return { role: docSnap.data().role, displayName: docSnap.data().displayName || '未命名使用者' };
+            } else {
+                const nameToSave = authNameInput.value.trim() || '未命名使用者';
+                
+                // 為了判斷是否為第一個註冊者，需要讀取整個 users 集合 (可能發生權限錯誤)
+                const roleCollectionRef = collection(db, USER_ROLES_COLLECTION);
+                const querySnapshot = await getDocs(roleCollectionRef);
+
+                let defaultRole = 'borrower';
+                
+                // 如果集合中沒有任何文件，則設定第一個註冊者為 'admin'
+                if (querySnapshot.empty) {
+                    console.log("[USER] 用戶角色集合為空。將此用戶設定為 'admin'。");
+                    defaultRole = 'admin';
+                }
+                
+                // 寫入新用戶的角色和姓名 (可能發生權限錯誤)
+                const email = auth.currentUser ? auth.currentUser.email : 'N/A';
+                await setDoc(docRef, { 
+                    role: defaultRole, 
+                    email: email, 
+                    displayName: nameToSave,
+                    createdAt: serverTimestamp() 
+                }, { merge: true });
+                
+                authNameInput.value = '';
+
+                return { role: defaultRole, displayName: nameToSave };
+            }
+        }
+        
+
+        /**
+         * 初始化 Firebase 服務並設定狀態監聽
+         */
+        function initializeFirebase() {
+            try {
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                updateAuthUI();
+                
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        currentUserId = user.uid;
+                        
+                        try {
+                            // 檢查並設置使用者角色，這是第一個主要的 Firestore 呼叫
+                            const { role, displayName } = await getUserRole(currentUserId);
+                            currentUserRole = role;
+                            
+                            displayAppId.textContent = appId;
+                            displayUserId.textContent = displayName || user.email || currentUserId; 
+                            displayUserRole.textContent = currentUserRole === 'admin' ? '管理者 (Admin)' : '一般借用者 (Borrower)';
+                            displayUserRole.className = `font-bold text-base px-3 py-1 rounded-full ${currentUserRole === 'admin' ? 'bg-blue-200 text-blue-800' : 'bg-green-200 text-green-800'}`;
+                            
+                            if (!borrowerNameInput.value.trim() && displayName) {
+                                borrowerNameInput.value = displayName;
+                            }
+
+                            authView.classList.add('hidden');
+                            appMainContent.classList.remove('hidden');
+                            authMessageEl.textContent = ''; // 登入成功，清空訊息
+
+                            updateTabAccess();
+                            setupRealtimeListener();
+
+                        } catch (e) {
+                            console.error("Critical Firestore operation failed during login/role check:", e);
+                            if (e.code === 'permission-denied') {
+                                // 如果角色存取失敗，則極有可能是安全規則錯誤
+                                authMessageEl.textContent = `❌ 權限錯誤：無法讀寫使用者角色資料。請檢查 Firebase Security Rules 是否允許存取路徑：${USER_ROLES_COLLECTION}。`;
+                                // 立即登出，回到登入畫面
+                                signOut(auth);
+                            } else {
+                                authMessageEl.textContent = `登入後初始化失敗：${e.message}`;
+                            }
+                            authView.classList.remove('hidden');
+                            appMainContent.classList.add('hidden');
+                        }
+
+
+                    } else {
+                        currentUserId = null;
+                        currentUserRole = 'loading';
+                        displayUserId.textContent = '未登入';
+                        
+                        appMainContent.classList.add('hidden');
+                        authView.classList.remove('hidden');
+                        
+                        document.getElementById('borrow-form-submit').disabled = true;
+                        
+                        // 清空我的借閱清單
+                        renderMyLoans([]);
+                    }
+                });
+                
+            } catch (error) {
+                console.error("Firebase 初始化失敗:", error);
+                showModal("錯誤", "系統啟動失敗，請檢查連線。");
+            }
+        }
+        
+        /**
+         * 根據使用者角色更新分頁和功能的可見性
+         */
+        function updateTabAccess() {
+             const isAdmin = currentUserRole === 'admin';
+             
+             if (isAdmin) {
+                 tabManagementBtn.classList.remove('hidden');
+                 addBookForm.classList.remove('hidden');
+             } else {
+                 tabManagementBtn.classList.add('hidden');
+                 addBookForm.classList.add('hidden');
+             }
+             
+             switchTab(isAdmin ? 'management' : 'borrowing');
+        }
+
+        /**
+         * 切換分頁顯示
+         */
+        window.switchTab = function(tabName) {
+            if (!currentUserId) return;
+            
+            const isAdmin = currentUserRole === 'admin';
+            
+            if (tabName === 'management' && !isAdmin) {
+                showModal("權限不足", "您沒有權限訪問圖書管理頁面。");
+                return;
+            }
+
+            [tabManagementBtn, tabBorrowingBtn].forEach(btn => {
+                btn.classList.remove('active', 'bg-white');
+                btn.classList.add('bg-gray-100');
+            });
+            [managementView, borrowingView].forEach(view => view.classList.add('hidden'));
+
+            if (tabName === 'management' && isAdmin) {
+                managementView.classList.remove('hidden');
+                tabManagementBtn.classList.add('active', 'bg-white');
+                tabManagementBtn.classList.remove('bg-gray-100');
+            } else if (tabName === 'borrowing') {
+                borrowingView.classList.remove('hidden');
+                tabBorrowingBtn.classList.add('active', 'bg-white');
+                tabBorrowingBtn.classList.remove('bg-gray-100');
+            }
+        }
+
+
+        // --- 資料操作功能 (Admin 專用) ---
+
+        /**
+         * 批次新增書籍 (Admin 專用)
+         */
+        async function addBook(data) {
+            if (currentUserRole !== 'admin') {
+                 showModal("權限不足", "只有管理者可以新增書籍。");
+                 return false;
+            }
+            const lines = data.split('\n').map(line => line.trim()).filter(line => line.length > 0);
+            const booksToAdd = [];
+
+            for (const line of lines) {
+                const parts = line.split(',').map(part => part.trim()).filter(part => part.length > 0);
+                if (parts.length >= 2) {
+                    booksToAdd.push({ title: parts[0], author: parts[1] });
+                }
+            }
+            
+            if (booksToAdd.length === 0) {
+                 showModal("警告", "輸入格式不正確或無有效數據，請確認格式為: 書名, 作者 (每行一筆)");
+                 return false;
+            }
+
+            const addPromises = booksToAdd.map(book => {
+                // 路徑: /artifacts/{appId}/public/data/class_library/{docId}
+                return setDoc(doc(getBooksCollectionRef()), {
+                    title: book.title,
+                    author: book.author,
+                    status: 'Available', 
+                    createdAt: serverTimestamp(),
+                });
+            });
+
+            console.log(`[ADMIN] 嘗試新增 ${booksToAdd.length} 本書籍. User ID: ${currentUserId}, Role: ${currentUserRole}`);
+
+            try {
+                await Promise.all(addPromises);
+                showModal("成功", `成功新增 ${booksToAdd.length} 本書籍到清單中。`);
+                return true; 
+            } catch (error) {
+                console.error("批次新增書籍失敗:", error);
+                if (error.code === 'permission-denied') {
+                     showModal("錯誤", "新增書籍失敗：權限不足。請檢查 Firebase Security Rules 是否允許已登入的使用者對 public/data 路徑進行寫入。");
+                } else {
+                    showModal("錯誤", "無法更新部分或全部書籍。");
+                }
+                return false;
+            }
+        }
+
+        /**
+         * 歸還書籍 (Admin 專用)
+         */
+        async function returnBook(bookId, bookTitle) {
+            if (currentUserRole !== 'admin') {
+                 showModal("權限不足", "只有管理者可以執行歸還操作。");
+                 return;
+            }
+            
+            await showModal(
+                "歸還確認",
+                `確定要將《${bookTitle}》標記為已歸還嗎？`
+            );
+
+            console.log(`[ADMIN] 嘗試歸還: Book ID: ${bookId}, Title: ${bookTitle}, User ID: ${currentUserId}, Role: ${currentUserRole}`);
+
+            try {
+                // 路徑: /artifacts/{appId}/public/data/class_library/{bookId}
+                const bookRef = doc(db, getBooksCollectionRef().path, bookId);
+                await updateDoc(bookRef, {
+                    status: 'Available',
+                    borrowerName: null,
+                    borrowerId: null,
+                    borrowDate: null,
+                    returnDate: serverTimestamp(),
+                });
+                showModal("成功", `書籍《${bookTitle}》已成功歸還，現在可借閱。`);
+            } catch (error) {
+                console.error("歸還書籍失敗:", error);
+                if (error.code === 'permission-denied') {
+                     showModal("錯誤", "歸還書籍失敗：權限不足。請檢查 Firebase Security Rules 是否允許已登入的使用者對 public/data 路徑進行寫入。");
+                } else {
+                    showModal("錯誤", "無法更新歸還狀態。");
+                }
+            }
+        }
+
+
+        // --- 資料操作功能 (所有使用者) ---
+        
+        /**
+         * 處理借書表單提交 (所有使用者)
+         */
+        async function handleBorrowFormSubmit(e) {
+            e.preventDefault();
+            
+            if (!currentUserId || currentUserRole === 'loading') {
+                 showModal("錯誤", "請先登入後再進行借閱。");
+                 return;
+            }
+            
+            const bookId = borrowBookSelect.value;
+            const borrowerName = borrowerNameInput.value.trim();
+
+            if (!bookId || !borrowerName) {
+                showModal("警告", "請選擇書籍並輸入學生姓名/座號。");
+                return;
+            }
+
+            const selectedOption = borrowBookSelect.options[borrowBookSelect.selectedIndex];
+            const bookTitle = selectedOption.textContent.split('(')[0].trim(); 
+
+            // NEW: 增加偵錯日誌
+            console.log(`[BORROW] 嘗試借閱: Book ID: ${bookId}, Borrower: ${borrowerName}, User ID: ${currentUserId}, Role: ${currentUserRole}`);
+
+            try {
+                // 路徑: /artifacts/{appId}/public/data/class_library/{bookId}
+                const bookRef = doc(db, getBooksCollectionRef().path, bookId);
+                await updateDoc(bookRef, {
+                    status: 'On Loan',
+                    borrowerName: borrowerName,
+                    // 記錄操作者 (登入的使用者) 的 ID
+                    borrowerId: currentUserId, 
+                    borrowDate: serverTimestamp(),
+                });
+                showModal("成功", `書籍《${bookTitle}》已成功借給 ${borrowerName}。`);
+                
+                // 清空表單
+                borrowBookSelect.value = "";
+                borrowerNameInput.focus();
+
+            } catch (error) {
+                console.error("借閱書籍失敗:", error);
+                if (error.code === 'permission-denied') {
+                     showModal("錯誤", "借閱書籍失敗：權限不足。請檢查 Firebase Security Rules 是否允許已登入的使用者對 public/data 路徑進行寫入。");
+                } else {
+                    showModal("錯誤", "無法更新借閱狀態。");
+                }
+            }
+        }
+        
+        // --- 渲染與監聽 ---
+
+        /**
+         * 渲染主圖書管理清單 (只顯示歸還按鈕給 Admin)
+         */
+        function renderBooks(books) {
+            const isAdmin = currentUserRole === 'admin';
+            
+            bookListEl.innerHTML = '';
+            loadingIndicator.classList.add('hidden');
+            
+            managementListTitle.innerHTML = `圖書清單 (${books.length} 本) - 管理/歸還`;
+
+            if (books.length === 0) {
+                noBooksMessage.classList.remove('hidden');
+                return;
+            }
+            noBooksMessage.classList.add('hidden');
+
+            books.forEach(book => {
+                const isAvailable = book.status === 'Available';
+                
+                const bookItem = document.createElement('div');
+                bookItem.className = 'flex flex-col md:flex-row items-start md:items-center justify-between p-4 rounded-xl border-l-8 transition duration-200 ' + 
+                                     (isAvailable ? 'border-green-500 bg-green-50' : 'border-red-500 bg-red-50 hover:bg-red-100');
+
+                // 左側：書籍資訊
+                const infoDiv = document.createElement('div');
+                infoDiv.className = 'flex-1 mb-3 md:mb-0';
+                infoDiv.innerHTML = `
+                    <p class="text-lg font-bold text-gray-800">${book.title}</p>
+                    <p class="text-sm text-gray-600">作者: ${book.author}</p>
+                    ${!isAvailable && book.borrowerName ? `<p class="text-sm text-red-700 font-semibold mt-1">借閱者: ${book.borrowerName} (借出時間: ${book.borrowDate ? new Date(book.borrowDate.seconds * 1000).toLocaleDateString('zh-TW') : 'N/A'})</p>` : ''}
+                `;
+                
+                // 右側：狀態標籤和動作按鈕
+                const actionsDiv = document.createElement('div');
+                actionsDiv.className = 'flex items-center space-x-3';
+                
+                // 狀態標籤
+                const statusSpan = document.createElement('span');
+                statusSpan.textContent = isAvailable ? '可借閱' : '已借出';
+                statusSpan.className = 'px-3 py-1 text-xs font-semibold rounded-full ' + (isAvailable ? 'status-available' : 'status-loan');
+                actionsDiv.appendChild(statusSpan);
+
+                // 動作按鈕 (只有 Admin 才能看到歸還按鈕)
+                if (!isAvailable && isAdmin) {
+                    const returnButton = document.createElement('button');
+                    returnButton.textContent = '歸還';
+                    returnButton.className = 'font-semibold py-2 px-4 rounded-lg transition duration-150 ease-in-out shadow-md hover:shadow-lg text-sm bg-red-500 text-white hover:bg-red-600';
+                    returnButton.onclick = () => returnBook(book.id, book.title);
+                    actionsDiv.appendChild(returnButton);
+                }
+
+                bookItem.appendChild(infoDiv);
+                bookItem.appendChild(actionsDiv);
+                bookListEl.appendChild(bookItem);
+            });
+        }
+        
+        /**
+         * 填充借書下拉選單 (所有使用者)
+         */
+        function populateBorrowDropdown(books) {
+            borrowBookSelect.innerHTML = '<option value="" disabled selected>-- 請選擇可借閱書籍 --</option>';
+            const submitButton = document.getElementById('borrow-form-submit');
+
+            const availableBooks = books.filter(book => book.status === 'Available');
+            
+            if (availableBooks.length === 0) {
+                borrowBookSelect.innerHTML = '<option value="" disabled selected>-- 目前無書可借 --</option>';
+                submitButton.disabled = true;
+                return;
+            }
+            
+            // 只有登入後才能借書
+            submitButton.disabled = !currentUserId; 
+
+            availableBooks.forEach(book => {
+                const option = document.createElement('option');
+                option.value = book.id;
+                option.textContent = `${book.title} (${book.author})`;
+                borrowBookSelect.appendChild(option);
+            });
+        }
+        
+        /**
+         * 渲染使用者自己的借閱清單 (新增功能)
+         */
+        function renderMyLoans(allBooks) {
+            if (!currentUserId) {
+                myLoansListEl.innerHTML = '<p class="text-center text-gray-500 py-4">請先登入以查看您的借閱記錄。</p>';
+                noMyLoansMessage.classList.add('hidden');
+                return;
+            }
+
+            // 過濾出當前使用者借閱中的書籍
+            const myBorrowedBooks = allBooks.filter(book => 
+                book.status === 'On Loan' && book.borrowerId === currentUserId
+            );
+            
+            myLoansListEl.innerHTML = '';
+
+            if (myBorrowedBooks.length === 0) {
+                noMyLoansMessage.classList.remove('hidden');
+                myLoansListEl.innerHTML = '';
+                return;
+            }
+            noMyLoansMessage.classList.add('hidden');
+
+            myBorrowedBooks.forEach(book => {
+                const loanItem = document.createElement('div');
+                loanItem.className = 'flex items-center justify-between p-4 rounded-xl border-l-4 border-red-500 bg-white shadow-sm';
+                
+                const borrowDate = book.borrowDate ? new Date(book.borrowDate.seconds * 1000).toLocaleDateString('zh-TW') : 'N/A';
+                
+                loanItem.innerHTML = `
+                    <div>
+                        <p class="text-base font-bold text-gray-800">${book.title}</p>
+                        <p class="text-sm text-gray-600">作者: ${book.author}</p>
+                        <p class="text-xs text-red-600 mt-1">
+                            借閱人: ${book.borrowerName} (借出時間: ${borrowDate})
+                        </p>
+                    </div>
+                    <span class="px-3 py-1 text-xs font-semibold rounded-full status-loan">已借出</span>
+                `;
+                
+                myLoansListEl.appendChild(loanItem);
+            });
+        }
+
+
+        function setupRealtimeListener() {
+            if (!db) return;
+
+            // 監聽路徑: /artifacts/{appId}/public/data/class_library
+            const booksQuery = query(getBooksCollectionRef());
+
+            onSnapshot(booksQuery, (snapshot) => {
+                const booksData = [];
+                snapshot.forEach(doc => {
+                    booksData.push({ id: doc.id, ...doc.data() });
+                });
+                
+                // 依據狀態排序: 已借出的在前 (方便管理員查看需歸還的書籍)
+                booksData.sort((a, b) => {
+                    if (a.status === 'On Loan' && b.status !== 'On Loan') return -1;
+                    if (a.status !== 'On Loan' && b.status === 'On Loan') return 1;
+                    // 次要排序: 按標題
+                    return a.title.localeCompare(b.title);
+                });
+
+                renderBooks(booksData); 
+                populateBorrowDropdown(booksData);
+                // 呼叫新的函式來渲染使用者自己的借閱清單
+                renderMyLoans(booksData); 
+
+            }, (error) => {
+                console.error("即時監聽失敗:", error);
+                loadingIndicator.classList.add('hidden');
+                // 強化這裡的錯誤提示
+                if (error.code === 'permission-denied') {
+                    showModal("錯誤", "無法即時同步圖書清單：權限不足。請立即檢查 Firebase Security Rules！特別是針對 public/data 路徑的讀取權限。");
+                } else {
+                    showModal("錯誤", "無法即時同步圖書清單，請檢查連線。");
+                }
+            });
+        }
+
+        // --- 事件監聽器 ---
+        
+        // 認證模式切換
+        toggleAuthModeBtn.addEventListener('click', () => {
+            isSigningUp = !isSigningUp;
+            updateAuthUI();
+        });
+        
+        // 登入/註冊表單提交
+        authForm.addEventListener('submit', handleAuthSubmit);
+        
+        // 登出按鈕
+        signOutBtn.addEventListener('click', handleSignOut);
+
+
+        addBookForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const booksData = newBooksDataEl.value.trim();
+            
+            if (!booksData) {
+                showModal("警告", "請輸入書籍資料。");
+                return;
+            }
+
+            addBookSubmitBtn.disabled = true;
+            addBookSubmitBtn.textContent = '加入中...';
+
+            const success = await addBook(booksData);
+            
+            addBookSubmitBtn.disabled = false;
+            addBookSubmitBtn.textContent = '批次加入圖書清單';
+
+            if (success) {
+                newBooksDataEl.value = '';
+                newBooksDataEl.focus();
+            }
+        });
+        
+        borrowBookForm.addEventListener('submit', handleBorrowFormSubmit);
+
+        // 啟動應用程式
+        initializeFirebase();
+
+    </script>
+</body>
+</html>
